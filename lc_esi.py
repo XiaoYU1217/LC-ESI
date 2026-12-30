@@ -24,11 +24,11 @@ TINY = float(np.finfo(np.float64).tiny)
 
 
 # =====================================================================
-# Default Parameters (Table A1 of the manuscript)
+# Default Parameters (Table 1 of the manuscript)
 # =====================================================================
 @dataclass
 class LCESIConfig:
-    """Default parameters of LC-ESI matching Table A1 of the paper."""
+    """Default parameters of LC-ESI matching Table 1 of the paper."""
 
     # Core loop controls
     n_passes: int = 4                    # N_p = 4 passes by default
@@ -428,35 +428,61 @@ def prediction_estimate(
     cfg: LCESIConfig,
 ) -> np.ndarray:
     """Coherence-constrained prediction estimator C(X), Eq. (11)."""
-    est = np.zeros_like(X, dtype=np.float64)
-    if X.shape[1] >= 3:
-        wslope = (1.0 / (1.0 + rho) ** 2) if (cfg.slope_weighted and rho is not None) else None
-        src = guide if guide is not None else X
-        p = estimate_slope(
-            src,
-            rt=cfg.so_rt,
-            rx=cfg.so_rx,
-            pmax=cfg.so_pmax,
-            weight=wslope,
-            dt=dt,
-            fmax=cfg.slope_fmax,
-        )
-        rt_semb = max(1, int(round(cfg.pred_semb_rt_s / dt)))
-        est, _ = coherent_estimate(
-            X,
-            p,
-            window=cfg.pred_window,
-            trim=cfg.pred_trim,
-            rt=rt_semb,
-            s_lo=cfg.pred_semb_low,
-            s_hi=cfg.pred_semb_high,
-        )
+    if X.shape[1] < 3:
+        return X.copy()
+    wslope = (1.0 / (1.0 + rho) ** 2) if (cfg.slope_weighted and rho is not None) else None
+    src = guide if guide is not None else X
+    p = estimate_slope(
+        src,
+        rt=cfg.so_rt,
+        rx=cfg.so_rx,
+        pmax=cfg.so_pmax,
+        weight=wslope,
+        dt=dt,
+        fmax=cfg.slope_fmax,
+    )
+    rt_semb = max(1, int(round(cfg.pred_semb_rt_s / dt)))
+    est, _ = coherent_estimate(
+        X,
+        p,
+        window=cfg.pred_window,
+        trim=cfg.pred_trim,
+        rt=rt_semb,
+        s_lo=cfg.pred_semb_low,
+        s_hi=cfg.pred_semb_high,
+    )
     if rho is None:
         return est
     lo = np.log10(cfg.pred_rho_clean)
     hi = np.log10(cfg.pred_rho_dirty)
     nu = _smoothstep((np.log10(np.maximum(rho, 1e-12)) - lo) / (hi - lo))
     return (1.0 - nu) * X + nu * est
+
+
+def fixed_threshold_es_estimate(
+    X: np.ndarray,
+    dt: float,
+    guide: Optional[np.ndarray],
+    cfg: LCESIConfig,
+    k_fixed: float = 0.7,
+) -> np.ndarray:
+    """Classical ES single-estimator baseline (constant threshold factor K=0.7, no risk map)."""
+    ns, ntr = X.shape
+    if ntr < 3:
+        return X.copy()
+    src = guide if guide is not None else X
+    p = estimate_slope(
+        src,
+        rt=cfg.so_rt,
+        rx=cfg.so_rx,
+        pmax=cfg.so_pmax,
+        weight=None,
+        dt=dt,
+        fmax=cfg.slope_fmax,
+    )
+    theta = np.full((ns, ntr), float(k_fixed), dtype=np.float64)
+    win = min(cfg.band_windows[-1], 2 * ((ntr - 1) // 2) + 1)
+    return _somed_core(X, p, win, theta, cfg)
 
 
 # =====================================================================
@@ -613,7 +639,7 @@ def _apply_gated_update(
     u = np.clip((z - thr) / (gate_width * thr), 0.0, 1.0)
     g = _box_smooth(np.where(finite, u * u * (3.0 - 2.0 * u), 0.0), gate_rt, 0)
     corr = g * (med - M)
-    for _ in range(3):
+    for _ in range(2):
         corr = _box_smooth(corr, correction_rt, 0)
     corr *= strength * taper
     return M + corr
@@ -854,7 +880,7 @@ def deblend_lc_esi(
     """
     cfg = cfg or LCESIConfig()
     mu = 1.0 if ablation in ("no_relaxation", "classical_es") else float(cfg.relaxation)
-    n_passes = int(cfg.n_passes)
+    n_passes = 3 if ablation == "classical_es" else int(cfg.n_passes)
     bins = _build_common_offset_bins(shot_x, rec_x, tol=cfg.offset_tol)
 
     # Physical risk maps: full risk for intermediate passes, scaled residual risk for final output
@@ -888,7 +914,9 @@ def deblend_lc_esi(
             R = rho_use[si, ri, :].T
             G = m[si, ri, :].T if (ipass > 1 and cfg.slope_from_estimate) else None
 
-            if not is_final:
+            if ablation == "classical_es":
+                est = fixed_threshold_es_estimate(X, dt, G, cfg, k_fixed=0.7)
+            elif not is_final:
                 if ablation == "gated_prediction":
                     est = gated_output_estimate(X, dt, R, G, cfg)
                 else:
@@ -896,10 +924,7 @@ def deblend_lc_esi(
                 if ipass > 1 and mu < 1.0:
                     est = (1.0 - mu) * m[si, ri, :].T + mu * est
             else:
-                if ablation == "classical_es":
-                    est = prediction_estimate(X, dt, R, G, cfg)
-                else:
-                    est = gated_output_estimate(X, dt, R, G, cfg)
+                est = gated_output_estimate(X, dt, R, G, cfg)
 
             out[si, ri, :] = est.T
 

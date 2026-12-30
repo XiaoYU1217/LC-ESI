@@ -8,7 +8,7 @@ Official Python reference implementation for:
 
 `LC-ESI` separates overlapping simultaneous-source (blended) seismic records while suppressing **crosstalk leakage feedback**—the iterative error pathway in which residual crosstalk retained in one shot's estimate is time-shifted back onto the paired shot's signal and cancels weak reflections upon subtraction.
 
-The package provides a pure Python/NumPy, transform-free implementation of Algorithm 1 and all equations (Eqs. 1–19) and default parameters (Table A1) reported in the manuscript:
+The package provides a pure Python/NumPy implementation of Algorithm 1 and all equations (Eqs. 1–19) and default parameters (Table 1) reported in the manuscript, avoiding 2D/3D spatial transforms or matrix decompositions (using only a lightweight 1D temporal frequency split in the final output pass):
 
 - **Coherence-constrained prediction estimator $C$** (`prediction_estimate`): 7-trace dip-guided stencil discarding the 2 largest deviations ($K=5$), temporally smoothed semblance weighting, and low-threshold risk switching.
 - **Physical crosstalk-risk map $\rho$** (`compute_physical_risk_map`): 25% quantile offset–time energy decay table convolved with a triangular timing-uncertainty kernel and geometric-spreading extrapolation.
@@ -40,7 +40,7 @@ The script synthesizes a multi-shot 2D land dataset containing hyperbolic reflec
 
 ```text
 LC-ESI/
-├── lc_esi.py           # Core LC-ESI algorithm, physical risk map, estimators, and metrics (Table A1 defaults)
+├── lc_esi.py           # Core LC-ESI algorithm, physical risk map, estimators, and metrics (Table 1 defaults)
 ├── demo_synthetic.py   # Self-contained 3-fleet synthetic benchmark and ablation demo
 ├── requirements.txt    # Minimal dependency list (NumPy)
 ├── LICENSE             # MIT License
